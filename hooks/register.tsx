@@ -9,11 +9,14 @@ const isRewriting = atom(
   false,
 )
 
-// The one model call of the mod: only a press of Master prompt makes it.
+// The only model call of the mod: a press of Master prompt makes one.
+// It forks the session's own conversation (with the CLAUDE.md and memory it was sent with);
+// a session with nothing to fork yet falls back to MODEL without that context.
 const MODEL = 'sonnet'
-const SYSTEM = `You rewrite a draft prompt that a person is about to send to Claude Code, a coding agent working in their project.
-Turn it into a stronger, more ambitious prompt: the goal and why it matters, the concrete deliverable, scope and constraints, what "done" looks like and how to verify it, and room for the agent to go beyond the minimum where that adds real value.
-Keep every fact, name, path and requirement of the draft. Invent no project details: where something is unknown, have the agent find it out.
+const SYSTEM = `This is a Master prompt request from the usage-band mod, not a message from the person. You have no tools: answer straight away.
+Rewrite the draft below, a prompt the person is about to send to Claude Code, into a stronger, more ambitious prompt: the goal and why it matters, the concrete deliverable, scope and constraints, what "done" looks like and how to verify it, and room to go beyond the minimum where that adds real value.
+Where this conversation, CLAUDE.md or memory tell you about the project, the person's rules or the work so far, use it: name the real files, decisions and constraints that apply, and leave out what is already settled.
+Keep every fact, name, path and requirement of the draft. Invent nothing: where something is unknown, have the agent find it out.
 Write in the draft's language. Do not answer or carry out the draft.
 Reply with the rewritten prompt only: no preamble, no quotes, no code fence.`
 
@@ -44,13 +47,17 @@ async function masterPrompt($: EngineInterface) {
   }
   await update($, isRewriting, () => true)
   try {
-    const r = await $.model.complete({
-      model: MODEL,
-      system: SYSTEM,
-      prompt: `<draft>\n${draft}\n</draft>`,
-      maxTokens: 4096,
-      timeoutMs: 120_000,
-    })
+    const wrapped = `<draft>\n${draft}\n</draft>`
+    let r = await $.model.fork({ prompt: `${SYSTEM}\n\n${wrapped}` })
+    if (!r.isAnswered && r.reason === 'nothing-to-fork') {
+      r = await $.model.complete({
+        model: MODEL,
+        system: SYSTEM,
+        prompt: wrapped,
+        maxTokens: 4096,
+        timeoutMs: 120_000,
+      })
+    }
     if (!r.isAnswered) {
       $.ui.toast(`Master prompt failed: ${r.reason}`)
       return

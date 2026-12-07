@@ -19,16 +19,24 @@ const NOW = 1_000_000_000
 const USAGE = { input_tokens: 1, output_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 }
 
 // Stands for the engine: the figures, the box, the model; counts what the mod asks.
-function engine(on: On, figures: Partial<SessionUsage>, draft = '', withClock = true) {
-  const seen = { modelCalls: 0, fills: [] as { text: string; mode: string }[] }
+function engine(on: On, figures: Partial<SessionUsage>, draft = '', withClock = true, canFork = true) {
+  const seen = { modelCalls: 0, forks: [] as string[], completes: 0, fills: [] as { text: string; mode: string }[] }
   if (withClock) mock.clock(on, { now: NOW })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.usage', () => ({
     value: { startedAt: 0, context: { window: 200_000 }, rateLimits: [], ...figures },
   }))
   on('prompt.read', () => ({ value: { text: draft, cursor: draft.length } }))
+  on('model.fork', (_, e) => {
+    seen.modelCalls += 1
+    seen.forks.push(e.prompt)
+    return canFork
+      ? { value: { isAnswered: true as const, text: '  Stronger prompt  ', usage: USAGE } }
+      : { value: { isAnswered: false as const, reason: 'nothing-to-fork' as const } }
+  })
   on('model.complete', () => {
     seen.modelCalls += 1
+    seen.completes += 1
     return { value: { isAnswered: true as const, text: '  Stronger prompt  ', usage: USAGE } }
   })
   on('prompt.fill', (_, e) => {
@@ -86,7 +94,7 @@ test('cold cache and no figures yet draw dashes and "cold"', async ($, on) => {
   }
 })
 
-test('Master prompt rewrites the draft once and puts it back in the box', async ($, on) => {
+test('Master prompt forks the conversation once and puts the rewrite back in the box', async ($, on) => {
   const seen = engine(on, {}, 'fix the login bug')
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
 
@@ -95,11 +103,25 @@ test('Master prompt rewrites the draft once and puts it back in the box', async 
     await ui.press({ key: 'master' })
     await ui.unmount()
   }
-  expect(seen.modelCalls).toBe(2)
+  expect(seen.forks.length).toBe(2)
+  expect(seen.completes).toBe(0)
+  expect(seen.forks[0]).toContain('<draft>\nfix the login bug\n</draft>')
   expect(seen.fills).toEqual([
     { text: 'Stronger prompt', mode: 'replace' },
     { text: 'Stronger prompt', mode: 'replace' },
   ])
+})
+
+test('with nothing to fork yet, Master prompt falls back to one plain call', async ($, on) => {
+  const seen = engine(on, {}, 'fix the login bug', true, false)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  await ui.press({ key: 'master' })
+  await ui.unmount()
+  expect(seen.forks.length).toBe(1)
+  expect(seen.completes).toBe(1)
+  expect(seen.fills).toEqual([{ text: 'Stronger prompt', mode: 'replace' }])
 })
 
 test('an empty draft makes no model call', async ($, on) => {

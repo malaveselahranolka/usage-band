@@ -6,7 +6,7 @@ A Claude Code mod that adds one bar above the prompt box:
 - **Prompt cache**: `warm · N min left` until it expires, or `cold`. The time comes from Claude Code itself and counts down between turns.
 - **Master prompt** button: rewrites the draft in your prompt box into a stronger, more ambitious prompt and puts it back in the box, so you can read it before you send it. It never sends anything.
 
-The bar only reads Claude Code's own numbers and makes no model calls. Only a press of Master prompt calls the model (`sonnet`, without the conversation's context), and each press spends a little of your usage.
+The bar only reads Claude Code's own numbers and makes no model calls. Only a press of Master prompt calls the model: it forks the session's own conversation (with the CLAUDE.md and memory it was sent with) on the session's model, so the rewrite names your real files, rules and decisions. With the cache warm the conversation is read from cache and a press is cheap; with it cold the whole conversation is processed again. In a fresh session with nothing to fork yet it falls back to `sonnet` without context.
 
 Works in the terminal and in the Claude Desktop app. Needs a recent Claude Code (validated on 2.1.335): an older CLI rejects the mod's hooks with `"session.measure" is not an event`.
 
